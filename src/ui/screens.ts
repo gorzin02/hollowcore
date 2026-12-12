@@ -81,7 +81,7 @@ export class Screens {
     );
     this.add('settings', `<div class="screen" id="settings"><h2 class="head">SETTINGS</h2><div class="settings"></div><div class="menu">${btn('BACK', 'back')}</div></div>`);
     const controls = this.topdown
-      ? `<span>TOUCH</span><span>Left thumb: move. Right thumb: drag to aim and fire.</span>
+      ? `<span>TOUCH</span><span>Left thumb: move. Auto-lock aims at foes in sight, or drag right thumb to aim manually.</span>
           <span></span><span>ROLL dodges · ARC, FLARE and OD cast · tap the gun panel to reload, its numbers to swap guns</span>
           <span class="kb">KEYBOARD</span><span class="kb">WASD move · aim with the mouse · click fire · Shift, Space or right click roll</span>
           <span class="kb"></span><span class="kb">Q arc · E flare · F overdrive · R reload · 1–4 or wheel swap guns · Esc pause</span>
@@ -351,7 +351,7 @@ export class Screens {
         },
       });
     };
-    const toggle = (label: string, key: 'invertY' | 'assist' | 'autoFire') => {
+    const toggle = (label: string, key: 'invertY' | 'assist' | 'autoFire' | 'autoLock') => {
       const lab = h(`<label>${label}</label>`);
       const inp = h(`<input type="checkbox">`) as HTMLInputElement;
       const val = h(`<span class="val"></span>`);
@@ -386,7 +386,8 @@ export class Screens {
       toggle('INVERT LOOK', 'invertY');
     }
     toggle('AIM HELP · TOUCH & PAD', 'assist');
-    if (!this.topdown) toggle('AUTO-FIRE ON TARGET · TOUCH', 'autoFire');
+    toggle('AUTO-LOCK · TOUCH', 'autoLock');
+    toggle('AUTO-FIRE ON TARGET · TOUCH', 'autoFire');
     {
       const lab = h(`<label>PICTURE</label>`);
       const sel = h(`<select><option value="auto">AUTO</option><option value="low">FAST</option><option value="high">SHARP</option></select>`) as HTMLSelectElement;
