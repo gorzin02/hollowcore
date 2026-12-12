@@ -9,13 +9,26 @@ export interface Settings {
   invertY: boolean;
   assist: boolean;
   autoFire: boolean;
+  autoLock: boolean;
   quality: 'auto' | 'low' | 'high';
   music: number;
   sfx: number;
   voice: number;
 }
 
-export const DEFAULTS: Settings = { sens: 1, touchSens: 1, padSens: 1, invertY: false, assist: true, autoFire: true, quality: 'auto', music: 0.7, sfx: 1, voice: 1 };
+export const DEFAULTS: Settings = {
+  sens: 1,
+  touchSens: 1,
+  padSens: 1,
+  invertY: false,
+  assist: true,
+  autoFire: true,
+  autoLock: true,
+  quality: 'auto',
+  music: 0.7,
+  sfx: 1,
+  voice: 1,
+};
 
 export function loadSettings(): Settings {
   try {
@@ -404,6 +417,8 @@ export class Input {
         if (Math.hypot(dx, dy) > 0.25) {
           aim = { kind: 'dir', x: dx, y: -dy };
           fire = true;
+        } else if (s.autoLock) {
+          fire = true;
         }
       }
     }
@@ -469,7 +484,8 @@ export class Input {
       flare,
       over,
       assist,
-      autoFire: this.device === 'touch' && s.autoFire && !this.topdown,
+      autoFire: this.device === 'touch' && s.autoFire,
+      autoLock: this.device === 'touch' && s.autoLock,
       aim,
     };
   }
