@@ -31,6 +31,7 @@ export interface GameInput extends MoveInput {
   cycle: number;
   assist: number;
   autoFire: boolean;
+  autoLock?: boolean;
   aim?: Aim | null;
 }
 
@@ -227,6 +228,7 @@ export class Game implements FoeWorld {
   private flickerBase: { r: number; g: number; b: number; f: number; seed: number }[] = [];
   target: Foe | null = null;
   private targetT = 0;
+  private autoLockOn = false;
   private asked = new Map<string, number>();
   private briefT = 0;
   private hitTimes: number[] = [];
@@ -589,8 +591,13 @@ export class Game implements FoeWorld {
     const sfxHere = (n: string, v?: number) => this.sfx(n, undefined, undefined, v);
 
     if (this.mode === 'play' && p.alive) {
+      this.autoLockOn = !!inp.autoLock;
+      const manualAim = !!inp.aim;
       if (this.td) this.aimFromAbove(inp);
-      this.findTarget(dt, inp.assist);
+      this.findTarget(dt, inp.assist, this.autoLockOn, manualAim);
+      if (this.td && this.autoLockOn && !manualAim && this.target?.alive) {
+        this.lockAimTo(this.target, dt);
+      }
       if (!this.td) this.assistLook(inp, dt);
       p.move(this.level, inp, dt, this.stepSfx, (x, z) => this.isWater(x, z), !!this.td);
       if (inp.weapon) p.selectGun(inp.weapon);
@@ -601,7 +608,7 @@ export class Game implements FoeWorld {
       if (!trigger && inp.autoFire && this.target && this.onTarget(this.target)) trigger = true;
       if (!trigger) p.dryClick = false;
       const rolling = p.dashT > 0;
-      if (can && trigger && !rolling) this.tryFire(inp.assist);
+      if (can && trigger && !rolling) this.tryFire(inp.assist, this.autoLockOn && !manualAim);
       if (!rolling) {
         if (inp.arc && this.arcCd <= 0) this.castArc();
         if (inp.flare && this.flareCd <= 0) this.throwFlare();
@@ -615,6 +622,7 @@ export class Game implements FoeWorld {
       const nan = p.imp('nanite');
       if (nan && p.hp < p.maxHp * 0.5 && this.time - p.lastHurt > 3) p.hp = Math.min(p.maxHp * 0.5, p.hp + 2.5 * nan * dt);
     } else {
+      this.autoLockOn = false;
       p.updateGun(dt, sfxHere);
       p.vx *= Math.pow(0.001, dt);
       p.vz *= Math.pow(0.001, dt);
@@ -704,34 +712,71 @@ export class Game implements FoeWorld {
     td.aimZ = p.z + az;
   }
 
-  private findTarget(dt: number, assist: number) {
-    this.targetT -= dt;
-    if (this.targetT > 0 && this.target?.alive) return;
-    this.targetT = 0.08;
+  private lockAimTo(f: Foe, dt: number) {
     const p = this.player;
+    const dx = f.x - p.x;
+    const dz = f.z - p.z;
+    const want = Math.atan2(-dx, -dz);
+    const diff = wrapAngle(want - p.yaw);
+    const k = 1 - Math.exp(-26 * dt);
+    p.yaw = wrapAngle(p.yaw + diff * k);
+    const td = this.td!;
+    td.aimX = f.x;
+    td.aimZ = f.z;
+  }
+
+  private findTarget(dt: number, assist: number, autoLock = false, manualAim = false) {
+    const p = this.player;
+    const td = !!this.td;
+
+    if (this.target) {
+      const f = this.target;
+      const valid =
+        f.alive &&
+        !f.hidden &&
+        f.alpha >= 0.5 &&
+        f.state !== 'spawn' &&
+        (!td || (this.inView(f.x, f.z) && this.level.los(p.x, TD_GUN_Y, p.z, f.x, TD_GUN_Y, f.z)));
+      if (!valid) this.target = null;
+    }
+
+    this.targetT -= dt;
+    if (this.targetT > 0 && this.target?.alive && !manualAim) return;
+    this.targetT = autoLock ? 0.05 : 0.08;
+
     let best: Foe | null = null;
     let bestScore = Infinity;
-    const td = !!this.td;
-    const cone = td ? (assist > 0 ? 0.16 + assist * 0.14 : 0.04) : 0.05 + assist * 0.08;
+    const full360 = td && autoLock && !manualAim;
+    const cone = td
+      ? manualAim && autoLock
+        ? 0.42
+        : assist > 0
+          ? 0.16 + assist * 0.14
+          : 0.04
+      : 0.05 + assist * 0.08;
+
     for (const f of this.foes) {
       if (!f.alive || f.hidden || f.alpha < 0.5) continue;
+      if (td && f.state === 'spawn') continue;
       const dx = f.x - p.x;
       const dz = f.z - p.z;
       const d = Math.hypot(dx, dz);
-      if (d > 45 || d < 0.3) continue;
+      if (d > (td ? 22 : 45) || d < 0.3) continue;
       const yawTo = Math.atan2(-dx, -dz);
       const off = Math.abs(wrapAngle(yawTo - p.yaw));
       const size = Math.atan2(f.radius * 1.3, d);
-      if (off > size + cone) continue;
+      if (!full360 && off > size + cone) continue;
       if (td) {
-        if (d > 24 || !this.level.los(p.x, TD_GUN_Y, p.z, f.x, TD_GUN_Y, f.z)) continue;
+        if (full360 && !this.inView(f.x, f.z)) continue;
+        if (!this.level.los(p.x, TD_GUN_Y, p.z, f.x, TD_GUN_Y, f.z)) continue;
       } else {
         const pitchTo = Math.atan2(f.cy - this.eyeY(), d);
         const voff = Math.abs(pitchTo - p.pitch);
         if (voff > 0.5 + assist * 0.3) continue;
         if (!this.level.los(p.x, this.eyeY(), p.z, f.x, f.cy, f.z)) continue;
       }
-      const score = off / (size + 0.01) + d * 0.01;
+      let score = full360 ? d + off * 0.6 : off / (size + 0.01) + d * 0.01;
+      if (full360 && f === this.target) score *= 0.78;
       if (score < bestScore) {
         bestScore = score;
         best = f;
@@ -773,7 +818,7 @@ export class Game implements FoeWorld {
     inp.dpitch -= (pitchTo - p.pitch) * Math.min(1, dt * 2.5) * inp.assist * 0.5;
   }
 
-  private aimDir(assist: number, out: { x: number; y: number; z: number }) {
+  private aimDir(assist: number, out: { x: number; y: number; z: number }, hardLock = false) {
     const p = this.player;
     let yaw = p.yaw;
     let pitch = p.pitch;
@@ -786,7 +831,8 @@ export class Game implements FoeWorld {
       const off = wrapAngle(yawTo - yaw);
       const size = Math.atan2(f.radius * 1.15, d);
       if (this.td) {
-        if (assist > 0 && Math.abs(off) < size + 0.16 + assist * 0.14 && Math.abs(off) > size * 0.6) yaw += off - Math.sign(off) * size * 0.5;
+        if (hardLock) yaw = yawTo;
+        else if (assist > 0 && Math.abs(off) < size + 0.16 + assist * 0.14 && Math.abs(off) > size * 0.6) yaw += off - Math.sign(off) * size * 0.5;
       } else if (Math.abs(off) < size + 0.02 + assist * 0.035) {
         pitch = Math.atan2(f.cy - EYE, d);
         if (assist > 0 && Math.abs(off) > size * 0.6) yaw += off - Math.sign(off) * size * 0.5;
@@ -798,7 +844,7 @@ export class Game implements FoeWorld {
     out.z = -Math.cos(yaw) * Math.cos(pitch);
   }
 
-  private tryFire(assist: number) {
+  private tryFire(assist: number, hardLock = false) {
     const p = this.player;
     const g = p.gun;
     const def = GUNS[g];
@@ -824,7 +870,7 @@ export class Game implements FoeWorld {
     this.stats.shots++;
     this.sfx(def.sound, undefined, undefined, 1);
     const dir = { x: 0, y: 0, z: 0 };
-    this.aimDir(assist, dir);
+    this.aimDir(assist, dir, hardLock);
     const td = !!this.td;
     if (td) {
       p.aimOff = wrapAngle(Math.atan2(-dir.x, -dir.z) - p.yaw);
@@ -2197,6 +2243,9 @@ export class Game implements FoeWorld {
     r.bullets.end();
     this.drawWarnings(r, visible);
     this.drawRoles(r, visible);
+    if (td && this.autoLockOn && this.mode === 'play' && this.target && this.target.alive) {
+      this.drawLockRing(r, this.target);
+    }
     this.hazards.draw(r, visible);
     this.fx.draw(r, cx, cy, cz);
     const lc = r.camera.position;
@@ -2352,6 +2401,22 @@ export class Game implements FoeWorld {
         L.add(cam, c.x + ux * sg, y, c.z + uz * sg, c.x, y - s * 1.5, c.z, 2.2, KEY_COL[0], KEY_COL[1], KEY_COL[2], 0.95);
       }
       L.add(cam, c.x, y - 0.3, c.z, c.x, y + 0.3, c.z, 10, KEY_COL[0], KEY_COL[1], KEY_COL[2], 0.25, 0.25, 10, 1);
+    }
+  }
+
+  private drawLockRing(r: Renderer, f: Foe) {
+    const cam = r.camera.position;
+    const rad = Math.max(0.75, f.radius * 1.45);
+    const rot = this.time * 2.4;
+    const y = 0.06;
+    for (let i = 0; i < 4; i++) {
+      const a0 = rot + (i * Math.PI) / 2 - 0.28;
+      const a1 = rot + (i * Math.PI) / 2 + 0.28;
+      const x0 = f.x + Math.cos(a0) * rad;
+      const z0 = f.z + Math.sin(a0) * rad;
+      const x1 = f.x + Math.cos(a1) * rad;
+      const z1 = f.z + Math.sin(a1) * rad;
+      r.lines.add(cam, x0, y, z0, x1, y, z1, 2.2, 1.7, 0.95, 0.25, 0.95);
     }
   }
 
